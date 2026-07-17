@@ -1,0 +1,33 @@
+[package]
+name = "chilljinn"
+version = "1.0.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.103"
+dirs = "6.0.0"
+llama-cpp-2 = "0.1.150"
+mlua = { version = "0.11.5", features = ["luajit", "module"] }
+rusqlite = "0.38.0"
+rustyline = { version = "18.0.1", features = ["derive"] }
+tree-sitter = "0.26.10"
+tree-sitter-python = "0.25.0"
+tree-sitter-rust = "0.24.2"
+ureq = "3.3.0"
+
+[features]
+cuda = ["llama-cpp-2/cuda"]
+vulkan = ["llama-cpp-2/vulkan"] # needs vulkan-headers vulkan-icd-loader shaderc spirv-headers spirv-tools glslang
+
+[lib]
+name = "chilljinn"
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "s" #3 for speed, "z" for size
+codegen-units = 1
+lto = "fat"
+panic = "abort"
+strip = true
+
+# RUSTFLAGS="-C target-cpu=native -C force-frame-pointers=no" cargo build --release

@@ -1,0 +1,5 @@
+/target
+.venv
+Cargo.lock
+CLAUDE.md
+.fuse*

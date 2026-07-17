@@ -1,0 +1,5 @@
+# lang url   (whitespace-separated; url last, no spaces; {version} substituted)
+# The URL must point at PARSEABLE CODE (source or stub files) — it's tree-sitter
+# parsed into (symbol, signature, doc). Comment a line with '#' to disable it.
+rust https://raw.githubusercontent.com/rust-lang/rust/master/library/core/src/option.rs
+python https://raw.githubusercontent.com/python/typeshed/main/stdlib/builtins.pyi

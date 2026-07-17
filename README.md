@@ -4,7 +4,7 @@
 
 # <div align=center>chilljinn.nvim</div>
 
-ChillJinn is a local-first AI autocomplete for Neovim, built on Rust. It extends coward.nvim: a Qwen2.5-Coder GGUF runs through `llama-cpp-2` and fills a Trie that the nvim-cmp source reads. Everything is offline — no cloud, no telemetry.
+chilljinn.nvim is a local-first AI autocomplete for Neovim, built on Rust. It extends coward.nvim: a Qwen2.5-Coder GGUF runs through `llama-cpp-2` and fills a Trie that the nvim-cmp source reads. Everything is offline — no cloud, no telemetry.
 
 It is context-aware: at each line it injects the real signatures of your project, its dependencies, and the language stdlib, and constrains generation with a GBNF grammar so the model can't hallucinate a symbol that doesn't exist.
 
@@ -98,8 +98,4 @@ Errors are wiped when the project next compiles clean, and stale ones pruned
 after an hour.
 
 ## How this was built
-
-ChillJinn was built with an AI coding agent, under active human direction — the
-architecture, the design decisions, and the trade-offs were chosen and reviewed
-by a human at each step; the agent wrote the code to those choices. Call it
-"vibe coded" if you like, but the vibes were supervised.
+chilljinn.nvim was pretty much vibe coded with big laude

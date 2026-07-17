@@ -216,6 +216,9 @@ pub fn parse_defs(lang: &str, src: &str) -> Vec<(String, String, String)> {
         if let Some(mk) = method_kind
             && let Some(body) = node.child_by_field_name("body")
         {
+            // Strip generics so `impl<T> Option<T>` methods key on `Option`,
+            // matching the enum/struct's own name.
+            let ty = name.split(['<', ' ']).next().unwrap_or(name);
             let mut c = body.walk();
             for m in body.children(&mut c) {
                 if m.kind() != mk {
@@ -223,7 +226,7 @@ pub fn parse_defs(lang: &str, src: &str) -> Vec<(String, String, String)> {
                 }
                 let Some(mn) = m.child_by_field_name("name").and_then(|x| x.utf8_text(bytes).ok())
                 else { continue };
-                out.push((format!("{name}::{mn}"), sig_line(src, m), doc_comment(lang, m, bytes).unwrap_or_default()));
+                out.push((format!("{ty}::{mn}"), sig_line(src, m), doc_comment(lang, m, bytes).unwrap_or_default()));
             }
         }
     }

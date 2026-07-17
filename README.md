@@ -83,6 +83,20 @@ plain model completion) and type — suggestions appear as you go, marked green
 **AI**. The model runs in the background, so the first suggestions on a fresh
 start take a moment to warm.
 
+### Learning your style
+
+ChillJinn can pick up your coding style and fold it into every suggestion:
+
+- `:CJ sample` — stash real-code snippets from the current file (strings and
+  filler are skipped; nothing empty is stored).
+- `:CJ imply` — the model reviews the stashed snippets and distills a few
+  **style rules** (naming, spacing, error handling, idioms), then clears the
+  samples. The rules are injected into the completion prompt from then on.
+
+Sample a few files you like, run imply, and the model nudges its completions
+toward your conventions. Both commands run in the background and never block
+the editor.
+
 ## cj-shell — error-aware completions
 
 `cj-shell` is a contained capturing shell (vi/emacs bindings, tab completion).

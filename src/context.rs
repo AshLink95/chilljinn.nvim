@@ -21,11 +21,18 @@ pub fn build(db: &TrieDB, proj: &crate::index::ProjectIndex, lang: &str, version
         .filter(|l| is_useful(l))
         .filter(|l| seen.insert(l.clone()))
         .collect();
-    if lines.is_empty() {
-        return Ok(String::new());
-    }
+
     let c = comment_prefix(lang);
-    let mut out = format!("{c} available {lang} {version} API (use exactly):\n");
+    let mut out = String::new();
+    // Learned style rules first — always, even with no sigs.
+    let style = db.instructions().unwrap_or_default();
+    for s in &style {
+        out.push_str(&format!("{c} style: {}\n", s.replace('\n', " ")));
+    }
+    if lines.is_empty() {
+        return Ok(out);
+    }
+    out.push_str(&format!("{c} available {lang} {version} API (use exactly):\n"));
     for l in lines {
         out.push_str(&format!("{c} {l}\n"));
     }

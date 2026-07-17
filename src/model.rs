@@ -87,6 +87,55 @@ impl Model {
         Ok(out)
     }
 
+    /// Review code `examples` and derive NEW style rules not already in
+    /// `existing`. One imperative rule per line. Chat prompt (not FIM).
+    pub fn distill(&self, examples: &[String], existing: &[String]) -> anyhow::Result<Vec<String>> {
+        let ex: String = examples.join("\n\n");
+        let ex = ex.chars().take(2000).collect::<String>();
+        let have = if existing.is_empty() { "(none yet)".to_string() } else { existing.join("\n") };
+        let prompt = format!(
+            "<|im_start|>system\nYou infer a programmer's coding style.<|im_end|>\n\
+             <|im_start|>user\nStudy these code snippets:\n\n{ex}\n\n\
+             Existing style rules:\n{have}\n\n\
+             Output short imperative style rules that reproduce this style (naming, spacing, \
+             error handling, idioms), one per line, no numbering. Only NEW rules not in the \
+             existing list. If nothing new, output nothing.<|im_end|>\n<|im_start|>assistant\n"
+        );
+        let text = self.chat(&prompt, 400)?;
+        Ok(text.lines().map(|l| l.trim_start_matches(['-', '*', ' ']).trim().to_string()).filter(|l| !l.is_empty()).collect())
+    }
+
+    /// Greedy chat decode to EOG (no inline stop). Bounded.
+    fn chat(&self, prompt: &str, max: usize) -> anyhow::Result<String> {
+        let mut ctx = self.model.new_context(
+            &self.backend,
+            LlamaContextParams::default().with_n_ctx(NonZeroU32::new(4096)),
+        )?;
+        let tokens = self.model.str_to_token(prompt, AddBos::Never)?;
+        if tokens.len() >= 3500 {
+            anyhow::bail!("prompt too long");
+        }
+        let mut batch = LlamaBatch::new(1024, 1);
+        let last = tokens.len() - 1;
+        for (i, &tok) in tokens.iter().enumerate() {
+            batch.add(tok, i as i32, &[0], i == last)?;
+        }
+        ctx.decode(&mut batch)?;
+        let mut sampler = LlamaSampler::greedy();
+        let mut bytes = Vec::new();
+        for (pos, _) in (tokens.len() as i32..).zip(0..max) {
+            let tok = sampler.sample(&ctx, -1);
+            if self.model.is_eog_token(tok) {
+                break;
+            }
+            bytes.extend_from_slice(&self.model.token_to_piece_bytes(tok, 64, false, None)?);
+            batch.clear();
+            batch.add(tok, pos, &[0], true)?;
+            ctx.decode(&mut batch)?;
+        }
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
     /// One generation. `seed = None` -> greedy (deterministic); `Some` ->
     /// temperature sampling. `grammar` (GBNF) constrains output when set. Stops
     /// at the first newline (inline).

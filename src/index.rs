@@ -171,6 +171,22 @@ fn scan_files(paths: &[PathBuf]) -> HashMap<String, String> {
     out
 }
 
+/// Text of each named top-level item (for snippet sampling). None if no grammar.
+pub fn top_level_texts(lang: &str, code: &str) -> Option<Vec<String>> {
+    let mut parser = Parser::new();
+    let language = grammar(lang)?;
+    parser.set_language(&language).ok()?;
+    let tree = parser.parse(code, None)?;
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    Some(
+        root.children(&mut cursor)
+            .filter(|n| n.is_named())
+            .map(|n| code[n.byte_range()].to_string())
+            .collect(),
+    )
+}
+
 /// Top-level definitions of `src` as (name, signature, doc). Used by both the
 /// project index and source population.
 pub fn parse_defs(lang: &str, src: &str) -> Vec<(String, String, String)> {

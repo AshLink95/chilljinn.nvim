@@ -133,6 +133,41 @@ fn context_drops_useless_entries() {
 }
 
 #[test]
+fn context_injects_learned_instructions() {
+    let db = TrieDB::new(":memory:").unwrap();
+    db.insert_instruction("prefer early returns").unwrap();
+    let proj = ProjectIndex::load(Path::new("/nonexistent")); // no sigs
+    // Style rules injected even when nothing else matches.
+    let ctx = context::build(&db, &proj, "rust", "1.92", "let x = 1;").unwrap();
+    assert!(ctx.contains("// style: prefer early returns"), "{ctx}");
+    // Python uses the '#' comment prefix.
+    let py = context::build(&db, &proj, "python", "3.12", "x = 1").unwrap();
+    assert!(py.contains("# style: prefer early returns"), "{py}");
+}
+
+#[test]
+fn instructions_dedup_and_clear() {
+    let db = TrieDB::new(":memory:").unwrap();
+    db.insert_instruction("rule a").unwrap();
+    db.insert_instruction("rule a").unwrap(); // UNIQUE -> ignored
+    db.insert_instruction("rule b").unwrap();
+    assert_eq!(db.instructions().unwrap(), vec!["rule a", "rule b"]);
+    db.clear_examples().unwrap(); // examples clear independently of instructions
+    assert_eq!(db.instructions().unwrap().len(), 2);
+}
+
+#[test]
+fn top_level_texts_splits_items() {
+    let src = "fn a() {}\nstruct B { x: i32 }\nfn c() -> i32 { 0 }\n";
+    let items = index::top_level_texts("rust", src).unwrap();
+    assert_eq!(items.len(), 3);
+    assert!(items[0].contains("fn a"));
+    assert!(items[1].contains("struct B"));
+    // unknown language -> no grammar -> None
+    assert!(index::top_level_texts("brainfuck", src).is_none());
+}
+
+#[test]
 fn detects_rust_from_cargo() {
     let (l, v) = lang::detect(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("detect");
     assert_eq!(l, "rust");

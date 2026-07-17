@@ -69,7 +69,52 @@ impl TrieDB {
             [],
         )?;
 
+        // Pattern learning: `examples` = transient code snippets (`:CJ sample`),
+        // cleared after `:CJ imply` distills them into `instructions` — persistent
+        // style rules injected into the completion prompt.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS examples (
+                id INTEGER PRIMARY KEY,
+                snippet TEXT NOT NULL,
+                ts INTEGER DEFAULT (strftime('%s','now'))
+            )",
+            [],
+        )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS instructions (
+                id INTEGER PRIMARY KEY,
+                instruction TEXT NOT NULL UNIQUE,
+                ts INTEGER DEFAULT (strftime('%s','now'))
+            )",
+            [],
+        )?;
+
         Ok(Self { conn })
+    }
+
+    pub fn insert_example(&self, snippet: &str) -> Result<()> {
+        self.conn.execute("INSERT INTO examples (snippet) VALUES (?1)", [snippet])?;
+        Ok(())
+    }
+    pub fn examples(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT snippet FROM examples ORDER BY id")?;
+        stmt.query_map([], |r| r.get(0))?.collect()
+    }
+    pub fn clear_examples(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM examples", [])?;
+        Ok(())
+    }
+    pub fn insert_instruction(&self, instruction: &str) -> Result<()> {
+        self.conn.execute("INSERT OR IGNORE INTO instructions (instruction) VALUES (?1)", [instruction])?;
+        Ok(())
+    }
+    pub fn instructions(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT instruction FROM instructions ORDER BY id")?;
+        stmt.query_map([], |r| r.get(0))?.collect()
+    }
+    pub fn clear_instructions(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM instructions", [])?;
+        Ok(())
     }
 
     /// Replace all logged errors for `file` with a fresh parsed set

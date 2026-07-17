@@ -57,6 +57,23 @@ vim.api.nvim_create_autocmd("ColorScheme", { callback = ai_hl })
 
 -- :CJ start  -> load the model + index (nothing loads until then)
 -- :CJ stop   -> free the model + depopulate every trie
+-- Notify on an imply outcome (shared by the poll callback).
+local function report_imply(s)
+    if s == "empty" then
+        vim.notify("Nothing to imply — :CJ sample some code first", vim.log.levels.WARN)
+    elseif s == "full" then
+        vim.notify("ChillJinn's already learned plenty — ruleset full", vim.log.levels.WARN)
+    elseif s == "added 0" then
+        vim.notify("ChillJinn saw nothing new to learn", vim.log.levels.WARN)
+    elseif s:match("^added ") then
+        vim.notify("ChillJinn absorbed your style (" .. s:gsub("added ", "") .. " new rule(s))")
+    else
+        vim.notify("ChillJinn couldn't make sense of it", vim.log.levels.WARN)
+    end
+end
+
+-- :CJ sample -> stash real-code snippets from this file into examples
+-- :CJ imply  -> distill stashed examples into style rules (clears examples)
 vim.api.nvim_create_user_command("CJ", function(o)
     if o.args == "start" then
         chilljinn.activate()
@@ -64,9 +81,37 @@ vim.api.nvim_create_user_command("CJ", function(o)
     elseif o.args == "stop" then
         chilljinn.deactivate()
         vim.notify("ChillJinn back in the bottle")
+    elseif o.args == "sample" then
+        local buf = vim.api.nvim_get_current_buf()
+        local code = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+        local n = chilljinn.sample(code)
+        if n > 0 then
+            vim.notify("ChillJinn tasted " .. n .. " bit(s) of your style")
+        else
+            vim.notify("ChillJinn found no real code to sip", vim.log.levels.WARN)
+        end
+    elseif o.args == "imply" then
+        local r = chilljinn.imply()
+        if r == "asleep" then
+            vim.notify("ChillJinn is bottled — :CJ start first", vim.log.levels.WARN)
+        elseif r == "busy" then
+            vim.notify("ChillJinn is already pondering — hold on", vim.log.levels.WARN)
+        elseif r == "started" then
+            vim.notify("ChillJinn is pondering your style…")
+            -- Poll the worker without blocking nvim.
+            local uv = vim.uv or vim.loop
+            local timer = uv.new_timer()
+            timer:start(300, 300, vim.schedule_wrap(function()
+                local s = chilljinn.imply_poll()
+                if s == "pending" then return end
+                timer:stop()
+                timer:close()
+                report_imply(s)
+            end))
+        end
     else
-        vim.notify("usage: :CJ start | :CJ stop", vim.log.levels.WARN)
+        vim.notify("usage: :CJ start | stop | sample | imply", vim.log.levels.WARN)
     end
-end, { nargs = 1, complete = function() return { "start", "stop" } end })
+end, { nargs = 1, complete = function() return { "start", "stop", "sample", "imply" } end })
 
 return { dictionary = dictionary, setup = config.setup, activate = chilljinn.activate, deactivate = chilljinn.deactivate }

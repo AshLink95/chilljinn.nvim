@@ -10,6 +10,7 @@ mod fetch;
 mod index;
 mod deps;
 mod diag;
+mod learn;
 #[cfg(test)]
 mod tests;
 use crate::db::TrieDB;
@@ -31,7 +32,26 @@ struct Req {
     grammar: Option<String>, // GBNF constraining to real symbols
 }
 
-type TxSlot = Arc<Mutex<Option<std::sync::mpsc::Sender<Req>>>>;
+/// Worker messages: a completion request, or an `:CJ imply` distill run
+/// (reply sent back over the one-shot channel).
+enum Msg {
+    Complete(Req),
+    Imply(std::sync::mpsc::Sender<learn::Imply>),
+}
+
+type TxSlot = Arc<Mutex<Option<std::sync::mpsc::Sender<Msg>>>>;
+/// Receiver for the in-flight `:CJ imply` run (polled, never blocked on).
+type ImplySlot = Arc<Mutex<Option<std::sync::mpsc::Receiver<learn::Imply>>>>;
+
+/// Map an imply outcome to the status string the lua side reports.
+fn imply_status(r: learn::Imply) -> String {
+    match r {
+        learn::Imply::Added(n) => format!("added {n}"),
+        learn::Imply::Empty => "empty".to_string(),
+        learn::Imply::Full => "full".to_string(),
+        learn::Imply::Failed => "failed".to_string(),
+    }
+}
 
 #[mlua::lua_module]
 fn libchilljinn(lua: &Lua) -> LuaResult<LuaTable> {
@@ -82,7 +102,7 @@ fn libchilljinn(lua: &Lua) -> LuaResult<LuaTable> {
                     }
                 });
             }
-            let (t, rx) = std::sync::mpsc::channel::<Req>();
+            let (t, rx) = std::sync::mpsc::channel::<Msg>();
             spawn_model_worker(rx, sugg.clone());
             *slot = Some(t);
             Ok(true)
@@ -112,6 +132,8 @@ fn libchilljinn(lua: &Lua) -> LuaResult<LuaTable> {
 
     let db = TrieDB::new(&db::db_path()).unwrap();
     let last_key = Mutex::new(String::new());
+    let sample_lang = lang.clone();
+    let imply_tx = tx.clone();
     let complete = lua.create_function(
         move |this, (filename, line, prefix, suffix, use_grammar): (String, u32, String, String, bool)| {
             let word = context::trailing_ident(&prefix);
@@ -137,9 +159,9 @@ fn libchilljinn(lua: &Lua) -> LuaResult<LuaTable> {
                 };
                 let error = db.error_at(&filename, line).ok().flatten().map(|(c, m)| format!("{c}: {m}"));
                 if let Some(t) = tx.lock().unwrap().as_ref() {
-                    let _ = t.send(Req {
+                    let _ = t.send(Msg::Complete(Req {
                         filename, line, prefix: format!("{sigs}{prefix}"), suffix, error, grammar,
-                    });
+                    }));
                 }
             }
 
@@ -149,18 +171,96 @@ fn libchilljinn(lua: &Lua) -> LuaResult<LuaTable> {
     )?;
     exports.set("complete", complete)?;
 
+    // sample(code): store real-code snippets from the file into `examples`.
+    // Own DB handle; tree-sitter chunking. Returns count stored.
+    let sample = {
+        let lang = sample_lang;
+        lua.create_function(move |_, code: String| {
+            let Ok(db) = TrieDB::new(&db::db_path()) else {
+                return Ok(0usize);
+            };
+            Ok(learn::sample(&db, &lang, &code))
+        })?
+    };
+    exports.set("sample", sample)?;
+
+    // imply(): kick a distill run on the worker (owns the model) and return
+    // immediately with the reply receiver stashed. Never blocks nvim — the lua
+    // side polls `imply_poll()`. Returns "started" | "asleep" | "busy".
+    let imply_slot: ImplySlot = Arc::new(Mutex::new(None));
+    let imply = {
+        let (tx, slot) = (imply_tx, imply_slot.clone());
+        lua.create_function(move |_, ()| {
+            let mut g = slot.lock().unwrap();
+            if g.is_some() {
+                return Ok("busy".to_string()); // a run is already in flight
+            }
+            let Some(t) = tx.lock().unwrap().clone() else {
+                return Ok("asleep".to_string());
+            };
+            let (reply, back) = std::sync::mpsc::channel::<learn::Imply>();
+            if t.send(Msg::Imply(reply)).is_err() {
+                return Ok("asleep".to_string());
+            }
+            *g = Some(back);
+            Ok("started".to_string())
+        })?
+    };
+    exports.set("imply", imply)?;
+
+    // imply_poll(): non-blocking check on the stashed run. Returns "pending"
+    // while the worker is busy, the result status once ready, or "idle".
+    let imply_poll = {
+        let slot = imply_slot;
+        lua.create_function(move |_, ()| {
+            let mut g = slot.lock().unwrap();
+            let Some(rx) = g.as_ref() else {
+                return Ok("idle".to_string());
+            };
+            match rx.try_recv() {
+                Ok(r) => {
+                    *g = None;
+                    Ok(imply_status(r))
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => Ok("pending".to_string()),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    *g = None;
+                    Ok("failed".to_string())
+                }
+            }
+        })?
+    };
+    exports.set("imply_poll", imply_poll)?;
+
     Ok(exports)
 }
 
 /// Spawn the worker that owns the model and fills `sugg` with full-line
 /// candidates for the latest requested line.
-fn spawn_model_worker(rx: Receiver<Req>, sugg: Arc<Mutex<Vec<String>>>) {
+fn spawn_model_worker(rx: Receiver<Msg>, sugg: Arc<Mutex<Vec<String>>>) {
     std::thread::spawn(move || {
         let Ok(model) = Model::load() else { return }; // no model -> base only
-        while let Ok(mut req) = rx.recv() {
-            while let Ok(newer) = rx.try_recv() {
-                req = newer; // debounce: only the latest line matters
+        let db = TrieDB::new(&db::db_path()).ok();
+        while let Ok(msg) = rx.recv() {
+            // Drain: run every Imply, keep only the latest Complete (debounce).
+            let mut latest: Option<Req> = None;
+            let mut queue = vec![msg];
+            while let Ok(m) = rx.try_recv() {
+                queue.push(m);
             }
+            for m in queue {
+                match m {
+                    Msg::Complete(req) => latest = Some(req),
+                    Msg::Imply(reply) => {
+                        let r = match &db {
+                            Some(d) => learn::imply(&model, d),
+                            None => learn::Imply::Failed,
+                        };
+                        let _ = reply.send(r);
+                    }
+                }
+            }
+            let Some(req) = latest else { continue };
             let cands = model
                 .complete_n(&req.filename, req.line, &req.prefix, &req.suffix, req.error.as_deref(), 3, req.grammar.as_deref(), None)
                 .unwrap_or_default();
